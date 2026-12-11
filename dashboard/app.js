@@ -57,53 +57,133 @@ function initTabs() {
             btn.classList.add("active");
             document.getElementById(targetTab).classList.add("active");
             
-            if (targetTab === "tab-history") {
+            if (targetTab === "tab-history" || targetTab === "tab-analytics") {
                 refreshTicketHistory();
             }
         });
     });
 }
 
-// 2. Load and Render Real-Time Inventory
+// 2. Load and Render Real-Time Inventory (with KPIs, filters & icons)
+let _cachedInventory = {};
+let _invCategory = "all";
+let _invSearch = "";
+
+function getPartMeta(code) {
+    const c = code.toLowerCase();
+    if (c.startsWith("servicio_")) return { cat: "servicios", icon: "fa-screwdriver-wrench" };
+    if (c.includes("mouse") || c.includes("teclado") || c.includes("auriculares") || c.includes("monitor") || c.includes("cable") || c.includes("hub") || c.includes("pendrive")) {
+        return { cat: "perifericos", icon: "fa-keyboard" };
+    }
+    let icon = "fa-microchip";
+    if (c.includes("pantalla")) icon = "fa-laptop";
+    else if (c.includes("ram")) icon = "fa-memory";
+    else if (c.includes("ssd") || c.includes("hdd")) icon = "fa-hard-drive";
+    else if (c.includes("fuente")) icon = "fa-plug-circle-bolt";
+    else if (c.includes("ventilador") || c.includes("disipador") || c.includes("refrigeracion") || c.includes("pasta")) icon = "fa-fan";
+    else if (c.includes("gpu")) icon = "fa-display";
+    return { cat: "hardware", icon };
+}
+
+function renderInventoryGrid() {
+    const grid = document.getElementById("stock-grid");
+    if (!grid) return;
+    grid.innerHTML = "";
+
+    const entries = Object.entries(_cachedInventory);
+    let total = entries.length, avail = 0, low = 0;
+    entries.forEach(([, p]) => {
+        if (p.stock > 0) avail++;
+        if (p.stock <= 2) low++;
+    });
+
+    if (document.getElementById("kpi-total")) document.getElementById("kpi-total").innerText = total;
+    if (document.getElementById("kpi-avail")) document.getElementById("kpi-avail").innerText = avail;
+    if (document.getElementById("kpi-low")) document.getElementById("kpi-low").innerText = low;
+
+    const filtered = entries.filter(([code, part]) => {
+        const meta = getPartMeta(code);
+        const name = (part.nombre || code).toLowerCase();
+        const matchCat = _invCategory === "all" || meta.cat === _invCategory;
+        const matchSearch = !_invSearch || name.includes(_invSearch) || code.toLowerCase().includes(_invSearch);
+        return matchCat && matchSearch;
+    });
+
+    if (filtered.length === 0) {
+        grid.innerHTML = `<div class="term-line comment">No se encontraron ítems con ese filtro.</div>`;
+        return;
+    }
+
+    filtered.forEach(([code, part]) => {
+        const meta = getPartMeta(code);
+        const isOut = part.stock === 0;
+        const isLow = part.stock > 0 && part.stock <= 2;
+        const stockBadge = isOut
+            ? `<span class="badge badge-orange"><i class="fa-solid fa-triangle-exclamation"></i> Agotado</span>`
+            : isLow
+                ? `<span class="badge badge-yellow">${part.stock} bajo</span>`
+                : `<span class="badge badge-green">${part.stock} disp.</span>`;
+
+        const pct = Math.min(100, Math.round((part.stock / (meta.cat === "servicios" ? 999 : 20)) * 100));
+        const barColor = isOut ? "#ff2a7a" : isLow ? "#fec006" : "#05f896";
+
+        const card = document.createElement("div");
+        card.className = "stock-card";
+        if (isOut) card.style.borderColor = "rgba(255, 106, 0, 0.3)";
+
+        const partName = part.nombre || code.replace(/_/g, " ");
+        const partPrice = part.precio !== undefined ? part.precio : (part.price !== undefined ? part.price : 0.0);
+
+        card.innerHTML = `
+            <div class="stock-card-top">
+                <div class="stock-icon-box"><i class="fa-solid ${meta.icon}"></i></div>
+                <div>
+                    <div class="stock-part-code">${code}</div>
+                    <div class="stock-part-name">${partName}</div>
+                </div>
+            </div>
+            <div class="stock-bar-track"><div class="stock-bar-fill" style="width:${pct}%;background:${barColor};"></div></div>
+            <div class="stock-part-details">
+                <span class="stock-part-qty">${stockBadge}</span>
+                <span class="stock-part-price">$${partPrice.toFixed(2)} USD</span>
+            </div>
+        `;
+        grid.appendChild(card);
+    });
+}
+
 async function refreshInventory() {
     const grid = document.getElementById("stock-grid");
     if (!grid) return;
-    
+
     try {
         const response = await fetch(`${API_BASE}/api/inventory`);
         if (!response.ok) throw new Error("Fallo al obtener inventario");
-        const inventory = await response.json();
-        
-        grid.innerHTML = "";
-        
-        Object.entries(inventory).forEach(([code, part]) => {
-            const isOutOfStock = part.stock === 0;
-            const stockBadge = isOutOfStock 
-                ? `<span class="badge badge-orange"><i class="fa-solid fa-triangle-exclamation"></i> Agotado</span>`
-                : `<span class="badge badge-green">${part.stock} disp.</span>`;
-                
-            const card = document.createElement("div");
-            card.className = "stock-card";
-            if (isOutOfStock) card.style.borderColor = "rgba(255, 106, 0, 0.25)";
-            
-            const partName = part.nombre || code.replace(/_/g, " ");
-            const partPrice = part.precio !== undefined ? part.precio : (part.price !== undefined ? part.price : 0.0);
-            
-            card.innerHTML = `
-                <div class="stock-part-code">${code}</div>
-                <div class="stock-part-name">${partName}</div>
-                <div class="stock-part-details">
-                    <span class="stock-part-qty">${stockBadge}</span>
-                    <span class="stock-part-price">$${partPrice.toFixed(2)} USD</span>
-                </div>
-            `;
-            grid.appendChild(card);
-        });
+        _cachedInventory = await response.json();
+        renderInventoryGrid();
     } catch (err) {
         console.error("Error loading inventory:", err);
         grid.innerHTML = `<div class="term-line error"># Error al conectar con inventario local: ${err.message}</div>`;
     }
 }
+
+document.addEventListener("DOMContentLoaded", () => {
+    const searchEl = document.getElementById("inv-search");
+    if (searchEl) {
+        searchEl.addEventListener("input", (e) => {
+            _invSearch = e.target.value.trim().toLowerCase();
+            renderInventoryGrid();
+        });
+    }
+    document.querySelectorAll(".cat-pill").forEach(pill => {
+        pill.addEventListener("click", () => {
+            document.querySelectorAll(".cat-pill").forEach(p => p.classList.remove("active"));
+            pill.classList.add("active");
+            _invCategory = pill.getAttribute("data-cat") || "all";
+            renderInventoryGrid();
+        });
+    });
+});
 
 // 3. Demo Quick Case Selectors
 function initDemoButtons() {
@@ -152,12 +232,12 @@ function initDemoButtons() {
                     
                     // Reset UI
                     document.getElementById("active-ticket-lbl").innerText = "Ninguno";
-                    document.getElementById("mcp-events-terminal").innerHTML = `<div class="term-line comment"># Base de datos y stock restablecidos a valores por defecto.</div>`;
+                    if (document.getElementById("mcp-events-terminal")) document.getElementById("mcp-events-terminal").innerHTML = `<div class="term-line comment"># Base de datos y stock restablecidos a valores por defecto.</div>`;
                     document.getElementById("chat-messages").innerHTML = `<div class="chat-system-msg">No hay notificaciones activas</div>`;
                     document.getElementById("interactive-prompt-card").classList.add("hidden");
                     
                     // Reset Memory Fields
-                    document.getElementById("mem-ticket-id").innerText = '"N/A"';
+                    if (document.getElementById("mem-ticket-id")) document.getElementById("mem-ticket-id").innerText = '"N/A"';
                     document.getElementById("mem-cliente").innerText = "{}";
                     document.getElementById("mem-tipo-solicitud").innerText = '"N/A"';
                     document.getElementById("mem-equipo").innerText = "{}";
@@ -205,6 +285,7 @@ function initForms() {
             activeTicketId = `TKT-WEB-${Math.floor(Date.now() / 1000)}`;
         }
         
+        appendChatBubble("cliente", clientInput);
         await runSimulationTurn(activeTicketId, clientInput);
     });
     
@@ -226,6 +307,20 @@ function initForms() {
     });
     
     // Allow pressing enter in interactive input
+    document.getElementById("interactive-response").addEventListener("keypress", (e) => {
+        if (e.key === "Enter") {
+            replyBtn.click();
+        }
+    });
+    document.querySelectorAll(".chip-btn").forEach(chip => {
+        chip.addEventListener("click", () => {
+            const val = chip.getAttribute("data-reply");
+            if (val && !isSimulating) {
+                document.getElementById("interactive-response").value = val;
+                replyBtn.click();
+            }
+        });
+    });
     document.getElementById("interactive-response").addEventListener("keypress", (e) => {
         if (e.key === "Enter") {
             replyBtn.click();
@@ -299,7 +394,7 @@ async function playTimelineAnimation(simulationData) {
     
     // Clear terminal and prepare step playback
     const terminal = document.getElementById("mcp-events-terminal");
-    terminal.innerHTML = `<div class="term-line comment"># Iniciando reproducción de eventos reales (Total: ${eventsToPlay.length})...</div>`;
+    if (terminal) terminal.innerHTML = `<div class="term-line comment"># Iniciando reproducción de eventos reales (Total: ${eventsToPlay.length})...</div>`;
     
     resetGraphNodes();
     
@@ -308,7 +403,7 @@ async function playTimelineAnimation(simulationData) {
     const swarmStatusBadge = document.getElementById("tele-swarm-status");
     
     // Update basic ticket tags
-    document.getElementById("mem-ticket-id").innerText = `"${ticket_id}"`;
+    if (document.getElementById("mem-ticket-id")) document.getElementById("mem-ticket-id").innerText = `"${ticket_id}"`;
     
     // Step by step timeline execution play
     for (let i = 0; i < eventsToPlay.length; i++) {
@@ -333,8 +428,8 @@ async function playTimelineAnimation(simulationData) {
         payloadBlock.innerText = JSON.stringify(ev.payload, null, 2);
         termLine.appendChild(payloadBlock);
         
-        terminal.appendChild(termLine);
-        terminal.scrollTop = terminal.scrollHeight;
+        if (terminal) terminal.appendChild(termLine);
+        if (terminal) terminal.scrollTop = terminal.scrollHeight;
         
         // 2. Animate Agent Nodes & Connecting Lines
         animateGraphActivity(ev, state);
@@ -357,7 +452,7 @@ async function playTimelineAnimation(simulationData) {
         }
         
         // Delay between timeline steps to wow the user with visual sequence
-        await delay(1200);
+        await delay(180);
     }
     
     // Finished timeline playback!
@@ -474,7 +569,8 @@ function resetGraphNodes() {
     
     // Keep active flow category badge updated
     const flowBadge = document.getElementById("active-flow-badge");
-    const tipo = document.getElementById("mem-tipo-solicitud").innerText.replace(/"/g, "").trim().toLowerCase();
+    const memTipoEl = document.getElementById("mem-tipo-solicitud");
+    const tipo = memTipoEl ? memTipoEl.innerText.replace(/"/g, "").trim().toLowerCase() : "";
     
     if (tipo === "reparacion") {
         flowBadge.className = "badge badge-green";
@@ -580,6 +676,7 @@ function appendChatBubble(sender, text, timestamp = "", channel = "whatsapp") {
 
 // 9. Update Shared Memory Tab visual code blocks
 function updateSharedMemoryTab(state) {
+    if (!document.getElementById("mem-cliente")) return;
     document.getElementById("mem-cliente").innerText = JSON.stringify(state.cliente, null, 2);
     document.getElementById("mem-tipo-solicitud").innerText = `"${state.tipo_solicitud}"`;
     document.getElementById("mem-equipo").innerText = JSON.stringify(state.equipo, null, 2);
@@ -624,6 +721,7 @@ async function refreshTicketHistory() {
         const response = await fetch(`${API_BASE}/api/tickets`);
         if (!response.ok) throw new Error("Fallo al obtener el historial de tickets");
         const tickets = await response.json();
+        updateAnalytics(tickets);
         
         if (tickets.length === 0) {
             listContainer.innerHTML = `
@@ -710,7 +808,7 @@ async function resumeTicket(ticketId) {
         await refreshInventory();
         
         // Switch to the Shared Memory tab so the user can inspect the loaded memory
-        const memTabBtn = document.querySelector('.tab-btn[data-tab="tab-memory"]');
+        const memTabBtn = document.querySelector('.tab-btn[data-tab="tab-stock"]');
         if (memTabBtn) memTabBtn.click();
         
     } catch (err) {
@@ -727,11 +825,11 @@ async function resumeTicketIntoUI(ticketId, state, events) {
     document.getElementById("active-ticket-lbl").innerText = ticketId;
     
     // Update basic ticket tags
-    document.getElementById("mem-ticket-id").innerText = `"${ticketId}"`;
+    if (document.getElementById("mem-ticket-id")) document.getElementById("mem-ticket-id").innerText = `"${ticketId}"`;
     
     // 1. Populate terminal with all event history logs instantly
     const terminal = document.getElementById("mcp-events-terminal");
-    terminal.innerHTML = `<div class="term-line success"># Ticket ${ticketId} recuperado exitosamente con ${events.length} eventos.</div>`;
+    if (terminal) terminal.innerHTML = `<div class="term-line success"># Ticket ${ticketId} recuperado exitosamente con ${events.length} eventos.</div>`;
     
     events.forEach(ev => {
         const timestamp = new Date(ev.timestamp).toLocaleTimeString();
@@ -750,9 +848,9 @@ async function resumeTicketIntoUI(ticketId, state, events) {
         payloadBlock.innerText = JSON.stringify(ev.payload, null, 2);
         termLine.appendChild(payloadBlock);
         
-        terminal.appendChild(termLine);
+        if (terminal) terminal.appendChild(termLine);
     });
-    terminal.scrollTop = terminal.scrollHeight;
+    if (terminal) terminal.scrollTop = terminal.scrollHeight;
     
     // 2. Reset and animate graph nodes
     resetGraphNodes();
@@ -822,4 +920,24 @@ async function resumeTicketIntoUI(ticketId, state, events) {
         swarmStatusBadge.innerHTML = `<span class="badge badge-inactive">INACTIVO</span>`;
         document.getElementById("interactive-prompt-card").classList.add("hidden");
     }
+}
+
+function updateAnalytics(tickets) {
+    const total = tickets.length;
+    let rep = 0, vta = 0, sop = 0, resolved = 0;
+    tickets.forEach(t => {
+        if (t.tipo_solicitud === "reparacion") rep++;
+        else if (t.tipo_solicitud === "venta") vta++;
+        else if (t.tipo_solicitud === "soporte") sop++;
+        if (["entregado", "venta_procesada", "resuelto_remoto"].includes(t.estado_ticket)) resolved++;
+    });
+    const pct = (n) => total > 0 ? Math.round((n / total) * 100) : 0;
+    if (document.getElementById("bar-reparacion")) document.getElementById("bar-reparacion").style.width = `${pct(rep)}%`;
+    if (document.getElementById("bar-venta")) document.getElementById("bar-venta").style.width = `${pct(vta)}%`;
+    if (document.getElementById("bar-soporte")) document.getElementById("bar-soporte").style.width = `${pct(sop)}%`;
+    if (document.getElementById("cnt-reparacion")) document.getElementById("cnt-reparacion").innerText = rep;
+    if (document.getElementById("cnt-venta")) document.getElementById("cnt-venta").innerText = vta;
+    if (document.getElementById("cnt-soporte")) document.getElementById("cnt-soporte").innerText = sop;
+    if (document.getElementById("ana-total-tickets")) document.getElementById("ana-total-tickets").innerText = total;
+    if (document.getElementById("ana-res-rate")) document.getElementById("ana-res-rate").innerText = total > 0 ? `${pct(resolved)}%` : "100%";
 }

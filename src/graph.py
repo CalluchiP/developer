@@ -19,6 +19,11 @@ from typing import Dict, Any, List, Tuple, Optional
 
 from src.state import TechServState, ClienteSchema, EquipoSchema, DiagnosticoSchema
 from src.config import INVENTORY_PATH
+from src.llm import (
+    is_llm_enabled,
+    classify_and_extract_with_gemini,
+    generate_chat_reply_with_gemini,
+)
 
 # ─────────────────────────────────────────────
 #  LangGraph imports
@@ -603,6 +608,26 @@ def node_atencion_cliente(state: Dict[str, Any]) -> Dict[str, Any]:
         elif "soporte" in all_norm or "gracias" in all_norm or "no necesito" in all_norm or "ruido" in all_norm or "ovni" in all_norm:
             tipo = "soporte"
 
+    ai_tokens = 0
+    if is_llm_enabled(state.get("ticket_id", "")):
+        ai_res, ai_tokens = classify_and_extract_with_gemini(client_input, history, state)
+        if isinstance(ai_res, dict):
+            if ai_res.get("nombre") and ai_res["nombre"] != "Cliente Genérico" and extracted_name == "Cliente Genérico":
+                extracted_name = ai_res["nombre"]
+            if ai_res.get("contacto") and (not contacto or contacto == "contacto@gmail.com"):
+                contacto = ai_res["contacto"]
+            if ai_res.get("canal_preferido") in ("email", "whatsapp", "sms") and canal == "email":
+                canal = ai_res["canal_preferido"]
+            if ai_res.get("marca_modelo") and not marca:
+                marca = ai_res["marca_modelo"]
+            if isinstance(ai_res.get("sintomas"), list) and ai_res["sintomas"] and not sintomas:
+                sintomas = ai_res["sintomas"]
+            if ai_res.get("tipo_solicitud") in ("reparacion", "venta", "soporte", "ambiguo"):
+                if tipo == "ambiguo" or not has_device:
+                    tipo = ai_res["tipo_solicitud"]
+            if ai_res.get("mensaje_cliente"):
+                state["_ai_clarification_msg"] = ai_res["mensaje_cliente"]
+
     state["tipo_solicitud"] = tipo
     state["cliente"] = ClienteSchema(nombre=extracted_name, contacto=contacto, canal_preferido=canal).model_dump()
     state["equipo"] = EquipoSchema(marca_modelo=marca, descripcion=desc, sintomas=sintomas).model_dump()
@@ -620,7 +645,7 @@ def node_atencion_cliente(state: Dict[str, Any]) -> Dict[str, Any]:
             "ticket_id": state.get("ticket_id", "")
         }))
 
-    _record_telemetry(state, "atencion_cliente", t0, 150)
+    _record_telemetry(state, "atencion_cliente", t0, ai_tokens or 150)
     _add_transition(state, "atencion_cliente", "end")
     return state
 
@@ -646,7 +671,10 @@ def node_pedir_aclaracion(state: Dict[str, Any]) -> Dict[str, Any]:
     _add_transition(state, "pedir_aclaracion", "start")
 
     nombre = state.get("cliente", {}).get("nombre", "")
-    if nombre and nombre != "Cliente Genérico":
+    ai_msg = state.pop("_ai_clarification_msg", None)
+    if ai_msg:
+        msg = ai_msg
+    elif nombre and nombre != "Cliente Genérico":
         msg = (f"Hola {nombre}, para poder ayudarte por favor confírmanos: "
                "¿qué marca y modelo es tu computadora, qué síntomas específicos tiene, "
                "cuál es tu correo/teléfono y tu canal preferido de contacto?")
@@ -887,13 +915,25 @@ def node_generar_presupuesto(state: Dict[str, Any]) -> Dict[str, Any]:
     msg = (f"Estimado {state['cliente']['nombre']}, su equipo requiere "
            f"{state['diagnostico']['falla_confirmada']}. "
            f"Total: ${total:.2f}. ¿Aprueba el presupuesto?")
+    not_tokens = 80
+    if is_llm_enabled(state.get("ticket_id", "")):
+        ai_msg, tok = generate_chat_reply_with_gemini(
+            "notificaciones",
+            f"Informa al cliente el diagnóstico '{state['diagnostico']['falla_confirmada']}', "
+            f"los repuestos {state['diagnostico']['repuestos_necesarios']}, "
+            f"el total de ${total:.2f} USD y pregúntale explícitamente: '¿Aprueba el presupuesto?'",
+            state,
+        )
+        if ai_msg:
+            msg = ai_msg
+            not_tokens = tok or 80
     state["historial_conversacion"] = state.get("historial_conversacion", []) + \
         [{"role": "assistant", "content": msg}]
     _push_event(state, _create_event("cliente.notificado", "notificaciones", {
         "mensaje_cliente": msg,
         "canal": state["cliente"]["canal_preferido"]
     }))
-    _record_telemetry(state, "notificaciones", t_not, 80)
+    _record_telemetry(state, "notificaciones", t_not, not_tokens)
     _add_transition(state, "notificaciones", "end")
 
     # Señalar interrupción human-in-the-loop
@@ -1042,13 +1082,23 @@ def node_ventas(state: Dict[str, Any]) -> Dict[str, Any]:
     notif_msg = (f"Estimado {state['cliente']['nombre']}, su compra de SSD 1TB "
                  f"ha sido procesada con un descuento del 10%. "
                  f"Total: ${final_price:.2f} USD. Stock reservado.")
+    not_tokens = 80
+    if is_llm_enabled(state.get("ticket_id", "")):
+        ai_msg, tok = generate_chat_reply_with_gemini(
+            "notificaciones",
+            f"Confirma al cliente su compra de SSD 1TB con 10% de descuento por ${final_price:.2f} USD y que el stock quedó reservado.",
+            state,
+        )
+        if ai_msg:
+            notif_msg = ai_msg
+            not_tokens = tok or 80
     state["historial_conversacion"] = state.get("historial_conversacion", []) + \
         [{"role": "assistant", "content": notif_msg}]
     _push_event(state, _create_event("cliente.notificado", "notificaciones", {
         "mensaje_cliente": notif_msg,
         "canal": "email"
     }))
-    _record_telemetry(state, "notificaciones", t_not, 80)
+    _record_telemetry(state, "notificaciones", t_not, not_tokens)
     _add_transition(state, "notificaciones", "end")
 
     _record_telemetry(state, "ventas", t0, 100)
@@ -1082,6 +1132,14 @@ def node_soporte(state: Dict[str, Any]) -> Dict[str, Any]:
     msg = (f"Estimado {state['cliente']['nombre']}, hemos clasificado su problema como "
            "apto para soporte remoto. Costo: $0 USD. "
            "Por favor intente reiniciar el bluetooth e intente emparejar de nuevo.")
+    if is_llm_enabled(state.get("ticket_id", "")):
+        ai_msg, _ = generate_chat_reply_with_gemini(
+            "notificaciones",
+            "Responde al cliente como soporte técnico remoto ($0 USD) dando pasos claros y breves para resolver su consulta.",
+            state,
+        )
+        if ai_msg:
+            msg = ai_msg
     state["historial_conversacion"] = state.get("historial_conversacion", []) + \
         [{"role": "assistant", "content": msg}]
     _push_event(state, _create_event("cliente.notificado", "notificaciones", {

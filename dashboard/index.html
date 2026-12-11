@@ -24,7 +24,7 @@
                 <i class="fa-solid fa-microchip icon-logo animate-pulse"></i>
                 <div class="logo-text">
                     <h1>TechServ <span>Multi-Agent Swarm</span></h1>
-                    <p>Antigravity + Claude Code System</p>
+                    <p>TechServ AI • LangGraph + Gemini 3.8 Flash</p>
                 </div>
             </div>
             
@@ -91,6 +91,10 @@
                     <div class="prompt-form">
                         <input type="text" id="interactive-response" placeholder="Escribe los datos solicitados...">
                         <button id="btn-reply" class="btn-primary-sm"><i class="fa-solid fa-reply"></i></button>
+                    </div>
+                    <div class="quick-replies" id="quick-replies-bar">
+                        <button type="button" class="chip-btn chip-approve" data-reply="Sí, apruebo el presupuesto">✔ Sí, apruebo</button>
+                        <button type="button" class="chip-btn chip-reject" data-reply="No, cancelar reparación">✖ Cancelar</button>
                     </div>
                 </div>
             </section>
@@ -204,74 +208,38 @@
             <section class="grid-card logs-card">
                 <div class="tabs-header">
                     <div class="tabs">
-                        <button class="tab-btn active" data-tab="tab-memory">
-                            <i class="fa-solid fa-database text-amber"></i> Memoria Compartida (Shared Memory)
-                        </button>
-                        <button class="tab-btn" data-tab="tab-console">
-                            <i class="fa-solid fa-terminal text-cyan"></i> Event Bus MCP JSON Schema
-                        </button>
-                        <button class="tab-btn" data-tab="tab-stock">
+                        <button class="tab-btn active" data-tab="tab-stock">
                             <i class="fa-solid fa-warehouse text-emerald"></i> Inventario Real de Repuestos
                         </button>
                         <button class="tab-btn" data-tab="tab-history">
                             <i class="fa-solid fa-clock-rotate-left text-purple"></i> Historial de Tickets
                         </button>
+                        <button class="tab-btn" data-tab="tab-analytics">
+                            <i class="fa-solid fa-chart-pie text-cyan"></i> Analítica &amp; Diagnósticos IA
+                        </button>
                     </div>
                     <span class="ticket-id-tag">Ticket Activo: <strong id="active-ticket-lbl">Ninguno</strong></span>
                 </div>
 
-                <!-- Tab content 1: Shared Memory -->
-                <div class="tab-content active" id="tab-memory">
-                    <div class="memory-viewer">
-                        <div class="mem-item">
-                            <span class="mem-key">ticket_id</span>
-                            <span class="mem-val" id="mem-ticket-id">"N/A"</span>
-                        </div>
-                        <div class="mem-item">
-                            <span class="mem-key">cliente</span>
-                            <pre class="mem-val-block" id="mem-cliente">{}</pre>
-                        </div>
-                        <div class="mem-item">
-                            <span class="mem-key">tipo_solicitud</span>
-                            <span class="mem-val" id="mem-tipo-solicitud">"N/A"</span>
-                        </div>
-                        <div class="mem-item">
-                            <span class="mem-key">equipo</span>
-                            <pre class="mem-val-block" id="mem-equipo">{}</pre>
-                        </div>
-                        <div class="mem-item">
-                            <span class="mem-key">diagnostico</span>
-                            <pre class="mem-val-block" id="mem-diagnostico">{}</pre>
-                        </div>
-                        <div class="mem-item">
-                            <span class="mem-key">inventario</span>
-                            <pre class="mem-val-block" id="mem-inventario">{}</pre>
-                        </div>
-                        <div class="mem-item">
-                            <span class="mem-key">estado_ticket</span>
-                            <span class="mem-val status-badge-inline" id="mem-estado-ticket">"N/A"</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Tab content 2: Event Bus Monospace JSON Terminal -->
-                <div class="tab-content" id="tab-console">
-                    <div class="terminal-container">
-                        <div class="terminal-header">
-                            <span class="term-dot dot-red"></span>
-                            <span class="term-dot dot-yellow"></span>
-                            <span class="term-dot dot-green"></span>
-                            <span class="term-title">mcp_events_stream.log</span>
-                        </div>
-                        <div class="terminal-body" id="mcp-events-terminal">
-                            <div class="term-line comment"># Esperando eventos del bus multiagente...</div>
-                        </div>
-                    </div>
-                </div>
-                
-                <!-- Tab content 3: Real inventory list -->
-                <div class="tab-content" id="tab-stock">
+                <!-- Tab content 1: Real inventory list -->
+                <div class="tab-content active" id="tab-stock">
                     <div class="stock-container">
+                        <div class="inv-toolbar">
+                            <div class="inv-kpis" id="inv-kpis">
+                                <div class="inv-kpi"><span class="kpi-lbl">Total Ítems</span><strong id="kpi-total">0</strong></div>
+                                <div class="inv-kpi"><span class="kpi-lbl">Disponibles</span><strong id="kpi-avail" class="text-emerald">0</strong></div>
+                                <div class="inv-kpi"><span class="kpi-lbl">Stock Bajo / Agotado</span><strong id="kpi-low" class="text-amber">0</strong></div>
+                            </div>
+                            <div class="inv-filters">
+                                <input type="text" id="inv-search" class="inv-search-input" placeholder="Buscar repuesto o servicio...">
+                                <div class="inv-cat-pills">
+                                    <button type="button" class="cat-pill active" data-cat="all">Todos</button>
+                                    <button type="button" class="cat-pill" data-cat="hardware">Hardware</button>
+                                    <button type="button" class="cat-pill" data-cat="perifericos">Periféricos</button>
+                                    <button type="button" class="cat-pill" data-cat="servicios">Servicios</button>
+                                </div>
+                            </div>
+                        </div>
                         <div class="stock-grid" id="stock-grid">
                             <!-- Populated dynamically -->
                         </div>
@@ -306,6 +274,29 @@
                                     </tr>
                                 </tbody>
                             </table>
+                        </div>
+                    </div>
+                </div>
+            
+                <!-- Tab content 3: AI Analytics & Diagnostics -->
+                <div class="tab-content" id="tab-analytics">
+                    <div class="analytics-grid">
+                        <div class="analytics-card">
+                            <h4><i class="fa-solid fa-layer-group text-cyan"></i> Distribución de Solicitudes</h4>
+                            <div class="dist-bars" id="analytics-dist-bars">
+                                <div class="dist-row"><span>Reparación</span><div class="dist-track"><div class="dist-fill fill-green" id="bar-reparacion" style="width:0%"></div></div><strong id="cnt-reparacion">0</strong></div>
+                                <div class="dist-row"><span>Venta</span><div class="dist-track"><div class="dist-fill fill-blue" id="bar-venta" style="width:0%"></div></div><strong id="cnt-venta">0</strong></div>
+                                <div class="dist-row"><span>Soporte</span><div class="dist-track"><div class="dist-fill fill-purple" id="bar-soporte" style="width:0%"></div></div><strong id="cnt-soporte">0</strong></div>
+                            </div>
+                        </div>
+                        <div class="analytics-card">
+                            <h4><i class="fa-solid fa-robot text-emerald"></i> Motor IA &amp; Rendimiento</h4>
+                            <div class="ai-specs">
+                                <div class="ai-spec-item"><span>Modelo Activo</span><strong>Gemini 3.8 Flash</strong></div>
+                                <div class="ai-spec-item"><span>Orquestación</span><strong>LangGraph StateGraph</strong></div>
+                                <div class="ai-spec-item"><span>Tickets Procesados</span><strong id="ana-total-tickets">0</strong></div>
+                                <div class="ai-spec-item"><span>Tasa de Resolución</span><strong id="ana-res-rate" class="text-emerald">100%</strong></div>
+                            </div>
                         </div>
                     </div>
                 </div>
