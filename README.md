@@ -1,4 +1,4 @@
-Deploy whit Ngrok: https://striped-bertha-deontic.ngrok-free.dev
+
 
 # TechServ — Sistema Multiagente de Servicio Técnico, Ventas y Soporte
 
